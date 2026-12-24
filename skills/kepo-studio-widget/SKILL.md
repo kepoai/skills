@@ -2,7 +2,7 @@
 name: kepo-studio-widget
 description: Build, edit, and debug Kepo Studio desktop widgets from external AI editors with live multi-size preview, light/dark theme verification, permission review, and desktop installation in Kepo Studio.
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Kepo Studio Widget Authoring
@@ -32,6 +32,27 @@ Kepo Studio watches this fixed directory automatically and compiles, type-checks
 | `style.css` | Optional | Complete stylesheet supporting light mode and `:root.dark` dark mode. May be omitted or empty when using inline styles. |
 | `provider.ts` | Optional | Background TypeScript module for remote data, browser reads, scheduled refreshes, or provider actions. Default-export `{ actions, events }` and import from `@kepoai/provider/api` (plus supported Node built-ins). **Omit or keep empty for viewer-only widgets** (including widgets with local `configs`). |
 
+### Local Kepo Studio API (When Kepo Is Running)
+
+When Kepo is running, it writes a loopback-only discovery file (permissions `0600`) at:
+
+- **macOS**: `~/Library/Application Support/app.kepo.tauri.preview/studio-api.json`
+- **Windows**: `%APPDATA%\app.kepo.tauri.preview\studio-api.json`
+
+Fields: `{ "url": "http://127.0.0.1:<port>", "token": "<hex>", "widgetsDir": "<path>", "appVersion": "...", "pid": 12345 }`.
+
+Send `Authorization: Bearer <token>` on every request and do **not** send an `Origin` header. All endpoints are read-only or preview-only—installation and permission review always stay with the user in Kepo Studio.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /v1/health` | Verify Kepo is reachable, check `widgetsDir`, `studioOpen`, and `lastPreview`. |
+| `GET /v1/widgets` | List installed widgets (`pluginId`, `origin`, `version`, `digest`, `editable`, widget definitions) and existing `localFolders` (`slug`, `hasWidgetJson`, `hasViewer`). |
+| `GET /v1/widgets/<pluginId>/source` | Fetch the full `Source` of an installed Studio widget (`editable: true`). Add `?export=<slug>` (and optional `&force=1` to overwrite) to write `widget.json`, `viewer.tsx`, `style.css`, and optional `provider.ts` directly into `<widgetsDir>/<slug>/`. |
+| `POST /v1/studio/preview` | Body `{ "slug": "<widget-slug>", "openStudio": true }` (default `true`). Validates the folder synchronously (`422` with error code if malformed), opens or refreshes Kepo Studio, and starts live compile & preview checks (`200` with `name`, `sizes`, `matchedPluginId`). |
+| `GET /v1/studio/preview-status?slug=<slug>` | Read Studio's latest compile/check result: `{ slug, status: "pending" \| "ready" \| "error", canInstall, errors, warnings, updatedAt }` (or `null`). |
+
+If `studio-api.json` does not exist or the local port does not respond (Kepo is not running yet), fall back cleanly to writing the widget files directly into `<widgetsDir>/<widget-slug>/`—Kepo Studio will still pick them up once opened.
+
 ### Single-File `studio.json` Bundle Equivalence
 
 If the user imports or pastes a single `studio.json` bundle instead of a folder, use one flat JSON object containing the exact `widget.json` fields plus string fields `viewer`, `css`, and `provider` (`provider: ""` for viewer-only widgets; `css: ""` when using inline styles). Do not add unknown top-level keys. Limits: `name` non-empty (≤ 256 UTF-8 bytes), `description` ≤ 4096 UTF-8 bytes, serialized bundle ≤ 512 KB, compiled viewer/provider output ≤ 1 MB each.
@@ -43,13 +64,17 @@ If the user imports or pastes a single `studio.json` bundle instead of a folder,
    - Ask a concise question **only** when required details are missing (data endpoint, page URL/selectors, credentials, or a requested size that cannot fit the task). Never fabricate endpoints or selectors.
    - If the user does not specify sizes, pick 2–3 well-matched sizes ordered with the best default first. Include `giant` only when multi-module content, long lists, or rich manipulation genuinely need it—or when explicitly requested.
 
-2. **Write or update the widget files**
-   - For a **new widget**, pick a clear `lowercase-kebab-case` `<widget-slug>` (e.g. `focus-sprint`, `github-releases`), create `<widget-slug>/` directly inside the fixed Kepo Studio widgets directory, and write `widget.json`, `viewer.tsx`, `style.css`, and (only when needed) `provider.ts`.
-   - For an **existing widget**, inspect the existing `<widget-slug>/` folder under the fixed Kepo Studio widgets directory, read all present files first, and write updates back to that same `<widget-slug>/` folder. Keep `widget.json` `name` stable—and preserve `sizes`, `configs`, storage keys, permissions, and unrelated behavior unless asked to change them—so Kepo Studio automatically treats the update as a new semantic version of the existing widget.
+2. **Check existing widgets and write files**
+   - If `studio-api.json` is available, check `GET /v1/widgets` first to inspect installed widgets and existing folders under `widgetsDir`.
+   - For a **new widget**, pick a clear `lowercase-kebab-case` `<widget-slug>` (e.g. `focus-sprint`, `github-releases`), create `<widget-slug>/` directly inside `<widgetsDir>` (the fixed Kepo Studio widgets directory), and write `widget.json`, `viewer.tsx`, `style.css`, and (only when needed) `provider.ts`.
+   - For an **existing Studio widget**, if local files are not already under `<widgetsDir>/<widget-slug>/`, pull them via `GET /v1/widgets/<pluginId>/source?export=<widget-slug>`. Read all present files first and write updates back to that same `<widget-slug>/` folder, keeping `widget.json` `name` stable—along with `sizes`, `configs`, storage keys, permissions, and unrelated behavior unless asked to change them—so Kepo Studio automatically treats the update as a new semantic version.
    - For viewer-only widgets, keep `permissions: {}`, omit `provider.ts` (or leave `provider: ""`), omit `defaultSchedule`, and restrict `configs` to `input`, `switch`, and `select`.
 
-3. **Verify live in the open Kepo Studio window**
-   - Once saved into `studio-widgets/<widget-slug>/`, Kepo Studio syncs the widget automatically for live inspection:
+3. **Trigger preview, verify diagnostics, and inspect live in Kepo Studio**
+   - When the local API is reachable, call `POST /v1/studio/preview` with `{ "slug": "<widget-slug>", "openStudio": true }`. If it returns `422`, fix the reported file/manifest error and retry.
+   - After a `200` response, wait briefly (~1–2s) and poll `GET /v1/studio/preview-status?slug=<widget-slug>` once or twice until `status` is `"ready"` or `"error"`. If `status` is `"error"` (or `canInstall` is `false`), fix all reported `errors` and re-trigger preview before handing off to the user.
+   - If Kepo is not running yet, save the files in `studio-widgets/<widget-slug>/` and invite the user to open Kepo Studio to preview them.
+   - Once preview is ready in Kepo Studio, have the user inspect:
      - Switch through **every** declared size in the preview toolbar and check for clipping, overlap, or wasted space.
      - Toggle **light and dark** themes (`:root.dark`) to confirm contrast and surface harmony.
      - Exercise interactive controls in preview mode and verify zero compile, type, unresolved-identifier, or unexpected host-call errors.
@@ -125,6 +150,7 @@ Kepo supports exactly five widget canvases (CSS pixels):
 
 Before asking the user to preview the widget in Kepo Studio, verify every item:
 
+- [ ] When Kepo is running, `POST /v1/studio/preview` returned `200` and `GET /v1/studio/preview-status?slug=<widget-slug>` reported `status: "ready"` and `canInstall: true` with zero `errors`.
 - [ ] Files are written inside `studio-widgets/<widget-slug>/` under the fixed Kepo Studio widgets directory with a valid `lowercase-kebab-case` slug (reusing the same `<widget-slug>/` and `widget.json` `name` when updating an existing widget).
 - [ ] `widget.json` has valid `name`, `description`, unique `sizes` (ordered best-first), `configs` (≤ 40 with typed `defaultValue`s), minimal `permissions`, and valid `defaultSchedule` (omitted for viewer-only widgets).
 - [ ] `viewer.tsx` default-exports a React component (plus named `Popup` if using custom popup layers), imports only from `react`, `react-dom`, and `@kepoai/ui/hooks`, and has zero unresolved identifiers.

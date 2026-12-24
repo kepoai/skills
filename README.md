@@ -33,7 +33,7 @@ Author, iterate on, and debug **Kepo Studio** desktop widgets from external AI c
   - `viewer.tsx` — React/TypeScript widget UI using `@kepoai/ui/hooks` (plus optional `Popup` export).
   - `style.css` — optional stylesheet supporting light mode and `:root.dark` dark mode.
   - `provider.ts` — optional background TypeScript module using `@kepoai/provider/api` for remote requests, browser page capture, scheduled sync, and actions.
-- **Zero-config auto-sync into Kepo Studio**: Agents write each widget into the fixed Kepo Studio `studio-widgets/<widget-slug>/` directory—no folder configuration needed. Kepo Studio automatically watches that directory, compiles and type-checks your changes, previews every declared size in light and dark themes, and lets you review permissions and install or update the widget to your desktop.
+- **Zero-config auto-sync & local Studio API**: Agents write each widget into the fixed Kepo Studio `studio-widgets/<widget-slug>/` directory—no folder configuration needed—and can use Kepo's loopback-only local API (`studio-api.json`) to list installed widgets, export existing Studio widget source, trigger instant live previews, and read Studio compile/check diagnostics before asking you to review permissions and install.
 - **Included references**: Full SDK, hook, provider, permission, and scheduling reference (`references/sdk-and-permissions.md`) plus copy-ready viewer-only and provider-backed examples (`references/examples.md`).
 
 Learn more at [kepo.ai](https://kepo.ai).
