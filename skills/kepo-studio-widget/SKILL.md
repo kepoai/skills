@@ -2,12 +2,12 @@
 name: kepo-studio-widget
 description: Build, edit, and debug Kepo Studio desktop widgets from external AI editors with live multi-size preview, light/dark theme verification, permission review, and desktop installation in Kepo Studio.
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Kepo Studio Widget Authoring
 
-Author and maintain desktop widgets for **Kepo Studio** from an external AI editor while the user keeps the Kepo Studio window open for live preview, compile checks, permission review, and installation.
+Author and maintain desktop widgets for **Kepo Studio** from an external AI coding editor (such as Claude Code, Codex, or Cursor) while Kepo Studio is open for automatic live preview, compile checks, permission review, and installation.
 
 - **User language**: Respond to the user and write all widget UI copy, labels, settings titles, sample data, and error messages in the user's language.
 - **References**:
@@ -16,7 +16,14 @@ Author and maintain desktop widgets for **Kepo Studio** from an external AI edit
 
 ## Workspace & File Contract
 
-Each Kepo Studio widget draft folder contains up to four files. Kepo Studio compiles, type-checks, and previews these files live—do **not** add Vite, Webpack, Rollup, or local bundler boilerplate.
+Write every widget directly into its own `<widget-slug>/` folder inside the fixed **Kepo Studio widgets directory**:
+
+- **macOS**: `~/Library/Application Support/app.kepo.tauri.preview/studio-widgets/<widget-slug>/`
+- **Windows**: `%APPDATA%\app.kepo.tauri.preview\studio-widgets\<widget-slug>\`
+
+**Slug rules**: Use `lowercase-kebab-case` (`1–64` ASCII characters matching `[a-z0-9_-]`, starting with `[a-z0-9]`, e.g. `focus-sprint`, `github-releases`). Create `studio-widgets/<widget-slug>/` if missing. Keep all widget files inside that folder rather than an unrelated repository root.
+
+Kepo Studio watches this fixed directory automatically and compiles, type-checks, and previews up to four files per `<widget-slug>/` folder live as you save—do **not** add Vite, Webpack, Rollup, or local bundler boilerplate.
 
 | File | Required | Role & Contract |
 | --- | --- | --- |
@@ -33,17 +40,16 @@ If the user imports or pastes a single `studio.json` bundle instead of a folder,
 
 1. **Clarify requirements and sizes**
    - Confirm the widget's core job, data source (local vs. public API vs. logged-in webpage vs. device info), and target sizes.
-   - Ask a concise question **only** when required details are missing (draft folder path, data endpoint, page URL/selectors, credentials, or a requested size that cannot fit the task). Never fabricate endpoints or selectors.
+   - Ask a concise question **only** when required details are missing (data endpoint, page URL/selectors, credentials, or a requested size that cannot fit the task). Never fabricate endpoints or selectors.
    - If the user does not specify sizes, pick 2–3 well-matched sizes ordered with the best default first. Include `giant` only when multi-module content, long lists, or rich manipulation genuinely need it—or when explicitly requested.
 
-2. **Inspect or create the draft files**
-   - **Workspace safety**: Write widget files only inside the draft folder provided by Kepo Studio or the user. If no draft folder path was provided, ask the user for the target folder path (or whether to output a single `studio.json` bundle) and never drop `widget.json` or `viewer.tsx` into an unrelated repository root.
-   - When editing an existing widget folder, read all present files first and preserve `name`, `sizes`, `configs`, storage keys, permissions, and unrelated behavior unless the user asks to change them.
-   - Create or update `widget.json`, `viewer.tsx`, `style.css`, and (only when needed) `provider.ts`.
+2. **Write or update the widget files**
+   - For a **new widget**, pick a clear `lowercase-kebab-case` `<widget-slug>` (e.g. `focus-sprint`, `github-releases`), create `<widget-slug>/` directly inside the fixed Kepo Studio widgets directory, and write `widget.json`, `viewer.tsx`, `style.css`, and (only when needed) `provider.ts`.
+   - For an **existing widget**, inspect the existing `<widget-slug>/` folder under the fixed Kepo Studio widgets directory, read all present files first, and write updates back to that same `<widget-slug>/` folder. Keep `widget.json` `name` stable—and preserve `sizes`, `configs`, storage keys, permissions, and unrelated behavior unless asked to change them—so Kepo Studio automatically treats the update as a new semantic version of the existing widget.
    - For viewer-only widgets, keep `permissions: {}`, omit `provider.ts` (or leave `provider: ""`), omit `defaultSchedule`, and restrict `configs` to `input`, `switch`, and `select`.
 
 3. **Verify live in the open Kepo Studio window**
-   - Guide the user to inspect the draft live in Kepo Studio:
+   - Once saved into `studio-widgets/<widget-slug>/`, Kepo Studio syncs the widget automatically for live inspection:
      - Switch through **every** declared size in the preview toolbar and check for clipping, overlap, or wasted space.
      - Toggle **light and dark** themes (`:root.dark`) to confirm contrast and surface harmony.
      - Exercise interactive controls in preview mode and verify zero compile, type, unresolved-identifier, or unexpected host-call errors.
@@ -119,6 +125,7 @@ Kepo supports exactly five widget canvases (CSS pixels):
 
 Before asking the user to preview the widget in Kepo Studio, verify every item:
 
+- [ ] Files are written inside `studio-widgets/<widget-slug>/` under the fixed Kepo Studio widgets directory with a valid `lowercase-kebab-case` slug (reusing the same `<widget-slug>/` and `widget.json` `name` when updating an existing widget).
 - [ ] `widget.json` has valid `name`, `description`, unique `sizes` (ordered best-first), `configs` (≤ 40 with typed `defaultValue`s), minimal `permissions`, and valid `defaultSchedule` (omitted for viewer-only widgets).
 - [ ] `viewer.tsx` default-exports a React component (plus named `Popup` if using custom popup layers), imports only from `react`, `react-dom`, and `@kepoai/ui/hooks`, and has zero unresolved identifiers.
 - [ ] Every declared size is handled cleanly via `useSizeType()` with `box-sizing: border-box`, flex/grid overflow guards (`min-width: 0`, `minmax(0, 1fr)`), and no text/SVG clipping.
