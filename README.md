@@ -5,14 +5,14 @@ Official AI agent skills for building desktop widgets for [Kepo](https://kepo.ai
 ## Install
 
 ```bash
-npx skills add Kepo-AI/skills
+npx skills add kepoai/skills
 ```
 
 To install globally across projects (or target a specific agent such as `claude-code`, `cursor`, or `codex`):
 
 ```bash
-npx skills add Kepo-AI/skills -g
-npx skills add Kepo-AI/skills --skill kepo-studio-widget -g -a codex -y
+npx skills add kepoai/skills -g
+npx skills add kepoai/skills --skill kepo-studio-widget -g -a codex -y
 ```
 
 ## Check & Update

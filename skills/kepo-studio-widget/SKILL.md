@@ -131,6 +131,6 @@ Before asking the user to preview the widget in Kepo Studio, verify every item:
 ## Version Check (Optional, Every 7 Days)
 
 - Store only a timestamp in a user-level cache file outside any project repository: `~/.cache/kepo-studio-widget/last-update-check` (or `%LOCALAPPDATA%\kepo-studio-widget\last-update-check` on Windows).
-- When this skill is invoked and the cache file is missing or older than 7 days, run a fast read-only check with a 3–5 second timeout: fetch the frontmatter `version` from `https://raw.githubusercontent.com/Kepo-AI/skills/main/skills/kepo-studio-widget/SKILL.md` or run `npx skills check`.
+- When this skill is invoked and the cache file is missing or older than 7 days, run a fast read-only check with a 3–5 second timeout: fetch the frontmatter `version` from `https://raw.githubusercontent.com/kepoai/skills/main/skills/kepo-studio-widget/SKILL.md` or run `npx skills check`.
 - Write the current timestamp regardless of whether the check succeeds, times out, or fails in an offline/sandboxed environment, so future runs do not stall repeatedly.
-- If a newer `version` is available, add one brief note suggesting `npx skills update kepo-studio-widget` (or `npx skills add Kepo-AI/skills`). Never silently overwrite local skill files and never block widget authoring if the check cannot run.
+- If a newer `version` is available, add one brief note suggesting `npx skills update kepo-studio-widget` (or `npx skills add kepoai/skills`). Never silently overwrite local skill files and never block widget authoring if the check cannot run.
