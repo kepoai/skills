@@ -2,7 +2,7 @@
 name: kepo-studio-widget
 description: Build, edit, and debug Kepo Studio desktop widgets from external AI editors with live multi-size preview, light/dark theme verification, permission review, and desktop installation in Kepo Studio.
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # Kepo Studio Widget Authoring
@@ -16,12 +16,12 @@ Author and maintain desktop widgets for **Kepo Studio** from an external AI codi
 
 ## Workspace & File Contract
 
-Write every widget directly into its own `<widget-slug>/` folder inside the fixed **Kepo Studio widgets directory**:
+Write every widget directly into its own `<widget-slug>/` folder inside the fixed **Kepo Studio widgets directory** (prefer the `widgetsDir` path reported in `studio-api.json` when present):
 
-- **macOS**: `~/Library/Application Support/app.kepo.tauri.preview/studio-widgets/<widget-slug>/`
-- **Windows**: `%APPDATA%\app.kepo.tauri.preview\studio-widgets\<widget-slug>\`
+- **macOS / Linux**: `~/.kepo/studio-widgets/<widget-slug>/`
+- **Windows**: `%USERPROFILE%\.kepo\studio-widgets\<widget-slug>\`
 
-**Slug rules**: Use `lowercase-kebab-case` (`1–64` ASCII characters matching `[a-z0-9_-]`, starting with `[a-z0-9]`, e.g. `focus-sprint`, `github-releases`). Create `studio-widgets/<widget-slug>/` if missing. Keep all widget files inside that folder rather than an unrelated repository root.
+**Slug rules**: Use `lowercase-kebab-case` (`1–64` ASCII characters matching `[a-z0-9_-]`, starting with `[a-z0-9]`, e.g. `focus-sprint`, `github-releases`). Create `~/.kepo/studio-widgets/<widget-slug>/` (or `<widgetsDir>/<widget-slug>/`) if missing. Keep all widget files inside that folder rather than an unrelated repository root.
 
 Kepo Studio watches this fixed directory automatically and compiles, type-checks, and previews up to four files per `<widget-slug>/` folder live as you save—do **not** add Vite, Webpack, Rollup, or local bundler boilerplate.
 
@@ -36,8 +36,8 @@ Kepo Studio watches this fixed directory automatically and compiles, type-checks
 
 When Kepo is running, it writes a loopback-only discovery file (permissions `0600`) at:
 
-- **macOS**: `~/Library/Application Support/app.kepo.tauri.preview/studio-api.json`
-- **Windows**: `%APPDATA%\app.kepo.tauri.preview\studio-api.json`
+- **macOS / Linux**: `~/.kepo/studio-api.json`
+- **Windows**: `%USERPROFILE%\.kepo\studio-api.json`
 
 Fields: `{ "url": "http://127.0.0.1:<port>", "token": "<hex>", "widgetsDir": "<path>", "appVersion": "...", "pid": 12345 }`.
 
@@ -73,7 +73,7 @@ If the user imports or pastes a single `studio.json` bundle instead of a folder,
 3. **Trigger preview, verify diagnostics, and inspect live in Kepo Studio**
    - When the local API is reachable, call `POST /v1/studio/preview` with `{ "slug": "<widget-slug>", "openStudio": true }`. If it returns `422`, fix the reported file/manifest error and retry.
    - After a `200` response, wait briefly (~1–2s) and poll `GET /v1/studio/preview-status?slug=<widget-slug>` once or twice until `status` is `"ready"` or `"error"`. If `status` is `"error"` (or `canInstall` is `false`), fix all reported `errors` and re-trigger preview before handing off to the user.
-   - If Kepo is not running yet, save the files in `studio-widgets/<widget-slug>/` and invite the user to open Kepo Studio to preview them.
+   - If Kepo is not running yet, save the files in `~/.kepo/studio-widgets/<widget-slug>/` (Windows: `%USERPROFILE%\.kepo\studio-widgets\<widget-slug>\`) and invite the user to open Kepo Studio to preview them.
    - Once preview is ready in Kepo Studio, have the user inspect:
      - Switch through **every** declared size in the preview toolbar and check for clipping, overlap, or wasted space.
      - Toggle **light and dark** themes (`:root.dark`) to confirm contrast and surface harmony.
@@ -151,7 +151,7 @@ Kepo supports exactly five widget canvases (CSS pixels):
 Before asking the user to preview the widget in Kepo Studio, verify every item:
 
 - [ ] When Kepo is running, `POST /v1/studio/preview` returned `200` and `GET /v1/studio/preview-status?slug=<widget-slug>` reported `status: "ready"` and `canInstall: true` with zero `errors`.
-- [ ] Files are written inside `studio-widgets/<widget-slug>/` under the fixed Kepo Studio widgets directory with a valid `lowercase-kebab-case` slug (reusing the same `<widget-slug>/` and `widget.json` `name` when updating an existing widget).
+- [ ] Files are written inside `~/.kepo/studio-widgets/<widget-slug>/` (or `<widgetsDir>/<widget-slug>/` from `studio-api.json`) with a valid `lowercase-kebab-case` slug (reusing the same `<widget-slug>/` and `widget.json` `name` when updating an existing widget).
 - [ ] `widget.json` has valid `name`, `description`, unique `sizes` (ordered best-first), `configs` (≤ 40 with typed `defaultValue`s), minimal `permissions`, and valid `defaultSchedule` (omitted for viewer-only widgets).
 - [ ] `viewer.tsx` default-exports a React component (plus named `Popup` if using custom popup layers), imports only from `react`, `react-dom`, and `@kepoai/ui/hooks`, and has zero unresolved identifiers.
 - [ ] Every declared size is handled cleanly via `useSizeType()` with `box-sizing: border-box`, flex/grid overflow guards (`min-width: 0`, `minmax(0, 1fr)`), and no text/SVG clipping.
