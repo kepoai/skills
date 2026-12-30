@@ -2,7 +2,7 @@
 name: kepo-studio-widget
 description: Build, edit, and debug Kepo Studio desktop widgets from external AI editors with live multi-size preview, light/dark theme verification, permission review, and desktop installation in Kepo Studio.
 metadata:
-  version: "1.3.0"
+  version: "1.6.0"
 ---
 
 # Kepo Studio Widget Authoring
@@ -30,7 +30,7 @@ Kepo Studio watches this fixed directory automatically and compiles, type-checks
 | `widget.json` | Yes | Widget metadata (`name`, `description`), `sizes`, `configs` (≤ 40), `permissions`, optional `defaultSchedule`, and optional `siteIcon` (valid PNG data URL `data:image/png;base64,...`, ≤ 16 KB decoded / ≤ 24 KB string, packaged at `./assets/site-icon.png`). |
 | `viewer.tsx` | Yes | Complete TypeScript/JSX module with a **default-exported** React component and optional named export `Popup({ payload, close })` for custom popup layers. Import only from `react`, `react-dom`, and `@kepoai/ui/hooks` (automatic JSX runtime; import every hook explicitly). |
 | `style.css` | Optional | Complete stylesheet supporting light mode and `:root.dark` dark mode. May be omitted or empty when using inline styles. |
-| `provider.ts` | Optional | Background TypeScript module for remote data, browser reads, scheduled refreshes, or provider actions. Default-export `{ actions, events }` and import from `@kepoai/provider/api` (plus supported Node built-ins). **Omit or keep empty for viewer-only widgets** (including widgets with local `configs`). |
+| `provider.ts` | Optional | Background TypeScript module for remote data, browser reads, scheduled refreshes, or provider actions. Default-export `{ actions, events, configEvents }` (omit unused groups) and import from `@kepoai/provider/api` (plus supported Node built-ins). **Omit or keep empty for viewer-only widgets** (including widgets with local `configs`). |
 
 ### Local Kepo Studio API (When Kepo Is Running)
 
@@ -109,30 +109,32 @@ Kepo supports exactly five widget canvases (CSS pixels):
 ### 2. Preview-Safe Rendering (`useWidgetPreview`)
 
 - `const preview = useWidgetPreview()` takes no arguments and returns a boolean.
-- In Kepo Studio preview, the widget runs in a read-only sandbox with no provider process or host permissions: host actions, device reads, AI calls, popup layers, and settings links reject. Local `useStorage` updates still reflect inside the preview frame so local UI controls remain testable.
-- For provider-backed or device-backed widgets:
-  - Render realistic, clearly labeled local sample data when `preview` is `true` (`const data = preview ? SAMPLE_DATA : saved`).
-  - Keep interactive UI controls working locally during preview.
-  - Call `const run = useAction()` at the top level of the component, and guard every host call (`run(...)`, `useSystem()`, `useFiles()`, `useAI()`, `usePopupLayer()`, `useOpenSettings()`) with `if (!preview)` inside effects and event handlers.
+- In read-only previews, layout checks, and thumbnails, `preview` is true. Show an informative empty state or clearly labeled local examples. Keep controls local to the frame and guard host calls.
+- The active, checked Studio draft can use the browser assistant with a provider, `permissions.browser: true` and the required HTTPS origins in `permissions.network`. Here `preview` is false. Call hooks at the top level. Open settings or invoke actions on an explicit click. Read the page in the provider with `getPage()`. Keep device access, direct HTTP, AI, popup layers, and background schedules for installed widgets.
+- Use Studio's draft settings to test the declared field events with `origin: 'studio'`. A successful `onChange` returning `refreshAfterSave: true` triggers one `onScheduled` with `trigger: 'afterSave'`. The toolbar refresh sends `'manual'` to a scheduled handler. Switching the supported size or theme preserves the selection. Changing or closing the draft clears its temporary fields and provider data. Installation has separate settings and permission review.
 
 ### 3. Data Fetching, Provider Lifecycle & Native Scheduling
 
 - **No network in `viewer.tsx`**: Never call `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `WebTransport`, or `navigator.sendBeacon` in `viewer.tsx` (enforced by sandbox CSP).
 - **Provider module (`provider.ts`)**: Perform all HTTP (`$fetch` / `$fetch.raw`), browser page reads (`getPage()`), and background sync in `provider.ts` importing from `@kepoai/provider/api`. Persist results with `await Storage.set(key, value)` and subscribe in `viewer.tsx` with `const [saved] = useStorage(key, initial)`.
-- **Shared sync + lifecycle events**: Put remote/local fetching in one shared async function called from `events.onCreated` (initial load) and `events.onScheduled` (scheduled refresh), plus an explicit `actions.retry` for error recovery.
+- **Provider lifecycle** — Share one read routine across `events.onCreated`, `events.onScheduled` and any user-initiated retry. Respect the user's schedule and manual refresh. Never replay a command, write or other side effect to recover a read.
   - Supported provider lifecycle events: `onCreated`, `onScheduled`, `onShow`, `onHide`, `onPopupLayerOpened`, `onPopupLayerClosed`.
-- **No viewer polling**: Never poll remote or host data (`useAction`, `useSystem().read`, `useFiles().readText`/`list`) with `setInterval` in `viewer.tsx`. Stop local UI timers (clocks, countdowns) when `!useWidgetVisible()` or on unmount, and ignore late async results.
+- **Host recovery** — Kepo manages browser connection, permission prompts and interrupted host reads. Avoid duplicate prompts, connection probes, permission polling and retry timers. Pause viewer reads and local UI timers while hidden. Ignore obsolete replies after hiding, unmounting or changing inputs.
+- **Interactive settings**: Declare field metadata and typed defaults in `widget.json`. For validation, dependent controls, a search with suggestions or a button, bind `provider.ts` `configEvents[fieldKey]`. Follow [setting event timing and results](references/sdk-and-permissions.md#setting-events) and the [working example](references/examples.md#example-3-searchable-settings). Ask the user to select a real candidate. Verify the callback, commit and error path in an actual provider instance.
+  - For translated search results, supply `labelZh`, `descriptionZh` and `disabledReasonZh` alongside the default text. Keep the same selection value across languages. Verify the selected row after changing languages.
+  - When `onSearch` filters a public, fixed directory locally, `$fetch` can reuse it in the current settings session with `cacheSearchDirectory: true`. See the [SDK limits](references/sdk-and-permissions.md). Validate the saved item again when requesting its current data.
 - **Native scheduling only**: Never add a refresh-interval setting in `configs`. Configure `defaultSchedule` in `widget.json` using Kepo's built-in modes (manual: omit or `""`; interval: `@every Ns` 1–59s, `*/N * * * MON,TUE,WED,THU,FRI,SAT,SUN` 1–59m, or `0 */N * * MON,TUE,WED,THU,FRI,SAT,SUN` 1–23h; fixed local time: `M H * * <days>`). See `references/sdk-and-permissions.md` for full syntax.
-- **Data integrity & error states**: Validate every parsed field; distinguish missing optional values (`null`) from `0`. On refresh failure for the same input, preserve the previous valid data, explain what happened in plain user language, and offer a retry action (keep technical codes/details in provider `console` logs). Omit normal-state refresh buttons and update timestamps unless the user explicitly asks for them.
+- **Data integrity** — Validate parsed fields. Keep the last valid view through a temporary interruption only for the same instance, account and inputs while access remains valid. Apply confirmed empty results, zero and a stopped player immediately. Clear affected private data on loss of access. Handle verified website sign-in, configuration and source errors in the widget with an actionable message. Log the operation and error code without private data.
 - **Logged-in / JS-rendered pages (`getPage()`)**: Declare `permissions.browser: true` and the page's exact HTTPS origin in `permissions.network`. Provider has no `DOMParser`—parse returned HTML fragments directly from strings while preserving record boundaries and order. For lazy-loaded lists, use `await page.capture({ rows, key, target, scrolls, waitFor, end })` instead of assuming the first screen is complete; log `stats.first`, `stats.added`, `stats.rows`, and `stats.stop`, and surface incomplete captures clearly.
 
 ### 4. Design & UX Craft
 
 - **Instant clarity**: Decide what the user reads first and does next. The widget's purpose should remain recognizable even without its title. Show each fact once.
-- **Explicit states**: Design every real state—first-run empty (guide the first step, or point to widget settings when a required config is missing), loading (layout-preserving skeleton), confirmed empty result (explain scope), and error (preserve input/last data + clear recovery). Keep primary action positions stable across state transitions.
+- **Explicit states** — Guide first setup, use a skeleton only before the first result, explain confirmed empty results and offer recovery for source errors. Keep primary action positions stable.
 - **Composition & hierarchy**: Organize around the real subject or data relationship rather than uniform gray tile grids. Group with whitespace, proportion, and subtle dividers rather than heavy card borders. Keep units attached to numbers.
 - **Light & dark surfaces**: Support both desktop themes via `:root.dark` (and `useDarkMode()` when needed in JS/SVG). Verify text contrast in both modes and never rely on color alone for critical states. When `siteIcon` is set, prefer `<img src="./assets/site-icon.png" alt="..." />` for concise brand identity.
 - **Controls vs. settings**: Keep daily inputs and frequent actions directly on the card with immediate in-place feedback. Put long-term preferences in `configs` with sensible typed `defaultValue`s (`input`: `string`, `switch`: `boolean`, `select`: `string[]`) and read them via `useConfig(key, defaultValue)`.
+- **Content and windows** — Edit the record itself, including its name, text and dates. Keep quick edits and the full editor on the same data. Give a card a named `Popup` only when it benefits from an independent workspace. When that window is a primary destination, register `usePopupLayer({ verb, target, onOpen })` in the main component. The host draws the panel and desktop menu item and the window’s settings shortcut. Keep the resting card clear of diagonal launch arrows. A clickable title or object with a tooltip, hover and keyboard focus gives direct access without taking over the other controls.
 - **Card dragging**: Add `data-panel-widget-no-drag=""` **only** on internal drag surfaces (sliders, canvases, sortable handles) so the rest of the card stays draggable.
 - **Hard visual prohibitions**:
   - **No pulsing/breathing/blinking status dots or animations**: Never add online-status dots, `animate-pulse`, `animate-ping`, or CSS `@keyframes`/animation names containing `pulse`, `ping`, `breathe`, or `blink`.
@@ -143,7 +145,7 @@ Kepo supports exactly five widget canvases (CSS pixels):
 
 - Declare **only** the capabilities the widget actually calls; use `permissions: {}` when no special capability is needed.
 - List exact public `https://` origins (no paths, ports, or HTTP) in `permissions.network`, including redirect targets and image hosts.
-- For `permissions.system`, `permissions.commands`, and `permissions.files`, call `capabilities()` before reading gated metrics, guide users to widget settings when a grant is missing (or invoke `useOpenSettings()` outside preview), read device metrics in `viewer.tsx` only while `useWidgetVisible()` is `true`, and keep file/device contents in memory unless the user asked to persist them.
+- Use [runtime grant handling](references/sdk-and-permissions.md#runtime-grant-handling-capabilities) for device and file access. Query `capabilities()` only to choose which optional metrics to request. Keep file and device contents in memory unless the user requested persistence.
 - Check `references/sdk-and-permissions.md` for every valid enum, file extension restriction, and runtime behavior.
 
 ## Pre-Handoff Self-Check
@@ -153,12 +155,14 @@ Before asking the user to preview the widget in Kepo Studio, verify every item:
 - [ ] When Kepo is running, `POST /v1/studio/preview` returned `200` and `GET /v1/studio/preview-status?slug=<widget-slug>` reported `status: "ready"` and `canInstall: true` with zero `errors`.
 - [ ] Files are written inside `~/.kepo/studio-widgets/<widget-slug>/` (or `<widgetsDir>/<widget-slug>/` from `studio-api.json`) with a valid `lowercase-kebab-case` slug (reusing the same `<widget-slug>/` and `widget.json` `name` when updating an existing widget).
 - [ ] `widget.json` has valid `name`, `description`, unique `sizes` (ordered best-first), `configs` (≤ 40 with typed `defaultValue`s), minimal `permissions`, and valid `defaultSchedule` (omitted for viewer-only widgets).
+- [ ] For a primary custom window, check the installed card’s heading and right-click action on both panel and desktop. Verify the active selection, two separate cards, repeated opens, and a draft after returning from widget settings. Mark this pending when only the read-only preview is available.
 - [ ] `viewer.tsx` default-exports a React component (plus named `Popup` if using custom popup layers), imports only from `react`, `react-dom`, and `@kepoai/ui/hooks`, and has zero unresolved identifiers.
 - [ ] Every declared size is handled cleanly via `useSizeType()` with `box-sizing: border-box`, flex/grid overflow guards (`min-width: 0`, `minmax(0, 1fr)`), and no text/SVG clipping.
-- [ ] Preview mode (`useWidgetPreview()`) renders labeled realistic sample data, keeps local controls interactive, and guards all host calls with `if (!preview)`.
-- [ ] `viewer.tsx` contains zero direct network calls and zero `setInterval` data polling; UI-only timers stop when `!useWidgetVisible()` or unmounted.
-- [ ] `provider.ts` (when present) imports from `@kepoai/provider/api`, shares a fetch helper across `onCreated` and `onScheduled` plus error retry, validates fields, preserves prior data on failure, and never assumes `DOMParser`.
+- [ ] Test read-only rendering without a host request. For a browser draft, check real settings, selection, refresh and loss of temporary data on replacement. Report any connection or page access blocking verification.
+- [ ] `viewer.tsx` has no direct network calls or polling. UI-only timers pause when hidden or unmounted. With multiple cards, check that a missed read leaves the current view intact, recovery shows fresh data, and a real denial removes private content without a duplicate prompt.
+- [ ] `provider.ts` (when present) imports from `@kepoai/provider/api`, shares a fetch helper across refresh paths, validates fields and never assumes `DOMParser`.
 - [ ] `style.css` covers both light mode and `:root.dark` with readable contrast, contains no pulsing/breathing/blinking dots or animations, and contains no sheen/sweep effects.
+- [ ] Setting handlers match each declared key and field type. Search changes only the candidate list. A rejected change preserves the saved value. Check dependent controls and any requested refresh after a successful save.
 - [ ] No refresh-interval setting in `configs`, no unrequested normal-state refresh button or timestamp, and `data-panel-widget-no-drag=""` is used only on internal drag surfaces.
 
 ## Version Check (Optional, Every 7 Days)

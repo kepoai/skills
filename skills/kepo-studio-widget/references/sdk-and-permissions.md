@@ -49,20 +49,20 @@ Kepo sizes widgets on an `83 px` base grid with `8 px` gutters (`cols * 83 + (co
 
 Widget settings are rendered natively by Kepo in the widget's Settings window and work in both viewer-only and provider widgets.
 
-Supported `type` values: `"input"`, `"switch"`, `"select"`.
+Viewer-only widgets support `input`, `switch` and non-empty static `select`. Widgets with a provider can also use `button`, dynamic options and [setting events](#setting-events).
 
 #### Common Properties
 
 | Property | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `key` | `string` | Yes | Unique across `configs`. Trimmed non-empty, `<= 256` UTF-8 bytes, no control chars, not `__proto__`, `constructor`, or `prototype`. |
-| `type` | `"input" \| "switch" \| "select"` | Yes | Control type rendered in Widget Settings. |
+| `type` | `"input" \| "switch" \| "select" \| "button"` | Yes | Control type rendered in Widget Settings. |
 | `title` | `string` | Yes | Non-empty field label. |
 | `description` | `string` | Optional | Short helper text displayed beneath the control. |
 | `placeholder` | `string` | Optional | Placeholder for `input` or unselected single `select`. |
 | `sizes` | `Size[]` | Optional | Restricts this setting to appear only when the widget is displayed in one of the listed sizes. |
-| `disable` | `boolean` | Optional | Renders the field read-only in Widget Settings. |
-| `zh` | `{ title: string; options?: Record<string, string> }` | Optional | Chinese labels for the field title and `select` option labels (keyed by option `value`). |
+| `disabled` (legacy `disable`) | `boolean` | Optional | Renders the field read-only in Widget Settings. |
+| `zh` | `{ title: string, description?: string, placeholder?: string, options?: Record<string, string> }` | Optional | Chinese labels for the field title and `select` option labels (keyed by option `value`). |
 
 #### Type-Specific & `defaultValue` Rules
 
@@ -70,7 +70,8 @@ Supported `type` values: `"input"`, `"switch"`, `"select"`.
 | --- | --- | --- | --- |
 | `input` | — | `string` | `string` |
 | `switch` | — | `boolean` | `boolean` |
-| `select` | `options: { label: string; value: string }[]` (non-empty; every `label` non-empty) | `string[]` (every item must match an `option.value`) | `string[]` (for single-select, read `value[0]`). Set `multiple: true` to allow multiple selections; default is single-select (`multiple: false`). |
+| `select` | `options: SelectItem[]`, may start empty with `onSearch` or `onLoad` | `string[]` referencing initial values, or `[]` | `string[]`, read `value[0]` for single selection. Use `multiple: true` for multiple choices. |
+| `button` | `onClick` in the provider | omit | Triggers a command without a value change. |
 
 ```json
 {
@@ -103,8 +104,30 @@ Supported `type` values: `"input"`, `"switch"`, `"select"`.
 }
 ```
 
-- **How setting changes propagate**: Changing any field in Widget Settings automatically persists its new value and re-renders `viewer.tsx` with the updated `useConfig(...)` value. In `provider.ts`, read the latest value via `await Config.get(key)`. If a provider widget needs to immediately refetch after a setting changes, watch the value via `useConfig` in `viewer.tsx` and invoke a provider action via `useAction()` (guarded with `if (!preview)`).
+- **Saved values**: The viewer receives committed changes through `useConfig`. Read the corresponding value with `await Config.get(key)` inside provider tasks. Use the opt-in refresh below for a change that requires new data.
 - **Do not add refresh-interval settings**: Kepo provides native scheduling in Widget Settings (see Section 5).
+
+### Setting events
+
+Use plain JSON in `widget.json`. Bind functions in the default export of `provider.ts` under `configEvents`, keyed by the exact field key. For a plugin CLI project attach the same functions to `configs[].event`. Use one binding per field. Keep widget lifecycle callbacks in `events` and viewer commands in `actions`.
+
+| Callback | Controls | Trigger and payload |
+| --- | --- | --- |
+| `onLoad` | all | Once per mounted field when the instance is ready. Make initialization safe to repeat after remount. |
+| `onFocus` / `onBlur` | input | Focus enters or leaves. `draftValue` is the unsaved text. Losing focus can precede Apply. Update a hint without submitting. |
+| `onSearch` | select | A non-empty term after composition and a 300 ms pause, filter changes or a page request. Read `currentTarget.search`, `context.filters` and optional `context.cursor`. |
+| `onChange` | input, switch, select | Enter or Apply submits a string. Toggling submits a boolean. Explicit selection submits a string array, including for single-select. |
+| `onClick` | button | An explicit click without a value change. Keep repeat clicks safe. |
+
+Type callbacks with `NonNullable<SelectOption['event']>` or the corresponding option type. An `OptionEvent` carries `type`, `key`, `previousValue` (saved value, default or null), `currentTarget` and `context` (`origin` is `settings` or `studio`, plus `requestId`, `filters` and optional `cursor`). On change both `currentTarget.value` and `Config.get(key)` expose the proposed value.
+
+- Return nothing or `{ success: true }` to commit. To reject the whole task, return `{ success: false, code: 'INVALID_CAPTION', error: 'Enter a caption.', errorZh: '请填写标题。' }`. Keep raw exceptions and sensitive values out of messages. Explicit writes with `Config.set` and `Config.updateStruct` never recursively fire `onChange`.
+- To fetch once after a successful change, implement `events.onScheduled` and return `{ success: true, refreshAfterSave: true }` from `onChange`. Avoid duplicating it in the viewer or `onLoad`. A failed refresh leaves the saved choice intact.
+- Return a `SearchResult` with `{ success: true, data: { options, nextCursor?, notice?, noticeZh? } }`. Each `SelectItem` needs a stable unique string `value` and a readable `label`. Optional `description`, `disabled` and `disabledReason` clarify lookalikes and unavailable rows. Keep identities from the data source. Return an empty array for a completed empty search. Report incomplete results with a notice. Only supply a real continuation cursor, distinct from the last one.
+- For a thumbnail in search results and the saved selection, set `SelectItem.icon` to an inline `data:image/png;base64,` image. Keep the entire string within 8,192 characters and both dimensions within 128 pixels. Use a small image for the specific result. The title and description should identify the choice even if the image is unavailable.
+- Search pages belong to one instance, field and window for up to five minutes and 256 KiB per query. Returning a search page discards all Config and Storage writes. Selection rechecks the returned values and saves only the chosen rows in `currentTarget.selected`. Search again after expiry. Existing plugins that update `options` through `Config.updateStruct` can continue to do so.
+- Optional `searchFilters` is an array of `{ key, title, defaultValue, options: [{ label, value }] }` on a searchable select. Each default must belong to its choices. Read the selected strings from `context.filters`. Filters leave the saved choice untouched. Package initialization reloads the current filter definitions and translations while retaining the selected values.
+- Test the callbacks in Settings or the Studio instance. Static preview alone cannot verify them. See [Searchable settings](examples.md#example-3-searchable-settings).
 
 ### Package & Data Size Limits
 
@@ -160,7 +183,7 @@ All 16 hooks available in Kepo Studio:
 | `useWidgetSizePx` | `(size: Size): { width: number; height: number }` | Returns exact pixel dimensions for a given `Size`. |
 | `useDarkMode` | `(): boolean` | Returns `true` when dark theme is active. The host also toggles `.dark` on `<html>` (`:root.dark`) and sets `color-scheme`. |
 | `useWidgetVisible` | `(): boolean` | Returns `true` when the card is visible in its panel or desktop window. Pause UI timers (`setInterval`/`setTimeout`) when `false` or unmounted. |
-| `useWidgetPreview` | `(): boolean` | Takes no arguments. Returns `true` in read-only preview (Studio or catalog) and `false` when installed. Render realistic labeled local sample data when `true`, and guard all host calls (`useAction`, `useSystem`, `useFiles`, `usePopupLayer`, `useAI`, `useOpenSettings`) with `if (!preview)`. |
+| `useWidgetPreview` | `(): boolean` | Returns `true` for read-only views, including layout checks and catalog previews. Keep those views local. An installed widget or an interactive Studio browser draft returns `false`. In the draft, user clicks can open temporary settings and run provider actions. The provider may use `getPage()` only for declared origins. Installation, other permissions and recurring timers are separate. |
 | `useWidgetLocale` | `(): 'en' \| 'zh'` | Returns the active Kepo UI language (`'en'` or `'zh'`). Also reflected on `<html lang>`. |
 | `useCn` | `(): (...args: ClassValue[]) => string` | Merges class names (`clsx` + `tailwind-merge`). For object arguments, keys matching a `Size` (`short`, `small`, `wide`, `large`, `giant`) emit their class string only when matching the current `useSizeType()`. Use conditional expressions (`active && 'is-active'`) for boolean flags. |
 
@@ -168,6 +191,7 @@ All 16 hooks available in Kepo Studio:
 
 | Hook | Signature | Behavior |
 | --- | --- | --- |
+| `useLocalData` | `<T>(key: string): T \| null` | Reads the current provider's `Storage.setLocal` cache, scoped to this instance. The cache is separate from ordinary storage and excluded from use-case sync. |
 | `useStorage` | `<T>(key: string): [T \| null, (value: T \| null) => void]`<br>`<T>(key: string, initial: T): [T, (next: T \| ((prev: T) => T)) => void]` | Reads and writes per-instance storage shared with `provider.ts` `Storage`. Supports functional updates (`setVal(prev => ...)`). Applies optimistically and rolls back on write error. In Studio preview, updates work locally in memory without contacting the host or persisting. |
 | `useConfig` | `<T>(name: string): T \| null`<br>`<T>(name: string, defaultValue: T): T` | Reads `field.value ?? field.defaultValue ?? defaultValue` for a key declared in `widget.json` `configs`. `select` fields return `string[]`. |
 | `useConfigRaw` | `(name: string): unknown` | Returns the raw field definition/state object (`key`, `type`, `title`, `value`, `defaultValue`, `options`, `error`, `disable`, etc.) for a declared config key. |
@@ -220,11 +244,44 @@ interface PopupLayerHookApi {
   subscribeEvents(listener: (event: PopupLayerEvent) => void): () => void
 }
 
-function usePopupLayer(): PopupLayerHookApi
+interface WidgetOpenAction {
+  verb: 'open' | 'view'
+  target: string
+  onOpen: () => void | Promise<void>
+}
+
+function usePopupLayer(action?: WidgetOpenAction): PopupLayerHookApi
 ```
 
 - `'custom'` popup opens a native detail window rendering the widget's named `Popup` export. `payload` must be a plain JSON-serializable object `<= 512 KB`. Cannot open another popup from inside a popup. Pressing `Escape` closes it with `'user-close'`.
 - `'browser'` popup opens a host-managed browser login dialog for an HTTPS `url` (no credentials or custom port) whose origin is declared in `permissions.network`, requiring `permissions.browser: true` and user browser grant. Only one browser popup can be active at a time (`BUSY` otherwise).
+
+#### Primary window action
+
+For an installed card with a named `Popup`, the host can put a single command above **Widget settings…** in the panel and pinned desktop menus. Supply a short destination (up to 64 characters). Use `open` with an app name or `view` with a particular report. The hook may receive `undefined` if the destination is unavailable. Opening a confirmation or a login window alone does not register a primary action.
+
+```tsx
+// Inside the card. The selection belongs to this widget instance.
+const preview = useWidgetPreview()
+const [problem, setProblem] = useState('')
+const { openPopupLayer } = usePopupLayer({
+  verb: 'open',
+  target: 'Notes',
+  onOpen: openNotebook
+})
+async function openNotebook() {
+  if (preview) return
+  try {
+    await openPopupLayer('custom', { id: selectedNoteId })
+    setProblem('')
+  } catch {
+    setProblem('Could not open Notes. Try again.')
+  }
+}
+// Use openNotebook on the title button too. Render problem as an inline alert.
+```
+
+The callback stays in the mounted card. Send current selections as plain data when the user chooses the action. Preserve unsaved work on repeated opens. The host’s **…** menu opens settings for the originating card without replacing its editor.
 
 #### Device, Files & AI Hooks
 
@@ -280,7 +337,7 @@ Kepo supports exactly **6** provider lifecycle events on `export default { event
 | Event | Trigger Timing | Props Passed |
 | --- | --- | --- |
 | `onCreated` | Runs once during initial widget instance creation (when `created` is `false`). | `{ name: string; size: Size }` |
-| `onScheduled` | Runs on each native schedule tick (`defaultSchedule` or user schedule), when the user clicks **Run now** in Widget Settings, or automatically after a user changes a device/file permission grant. Required whenever scheduling is used. | `{ name: string; size: Size }` |
+| `onScheduled` | Runs on each native schedule tick (`defaultSchedule` or user schedule), when the user clicks **Run now** in Widget Settings, after a successful `refreshAfterSave` request, or automatically after a user changes a device/file permission grant. A configured import may also request an initial run. Required whenever scheduling is used. | `ScheduledEventProps` with `name`, `size` and `trigger` (`timer`, `manual`, `afterSave`, `permission` or `import`) |
 | `onShow` | Runs when an installed widget transitions from hidden/offscreen to visible in the viewport (card only, not popups). | `{ name: string; size: Size }` |
 | `onHide` | Runs when an installed widget transitions from visible to hidden/offscreen or unmounts. | `{ name: string; size: Size }` |
 | `onPopupLayerOpened` | Runs after a widget's `'custom'` or `'browser'` popup finishes opening. | `{ name: string; size: Size; event: 'popupLayer:opened'; popupLayerId: string; type: 'browser' \| 'custom'; source: 'widget'; context?: Record<string, unknown>; widgetId: string }` |
@@ -305,11 +362,15 @@ All 7 runtime exports from `@kepoai/provider/api`:
 Storage.get<T>(key: string): Promise<T | null>
 Storage.get<T>(key: string, defaultValue: T): Promise<T>
 Storage.set(key: string, value: any): Promise<void>
+Storage.getLocal<T>(key: string): Promise<T | null>
+Storage.setLocal(key: string, value: unknown): Promise<void>
 Storage.del(key: string): Promise<void>
 Storage.clear(): Promise<boolean>
 ```
 
 Writes commit atomically when the task completes. Unrelated keys modified concurrently by the viewer are merged; conflicting writes to the same key reject with `PLUGIN_CHANGED`.
+
+Use `Storage.setLocal` for provider results that must stay out of use-case sync. Read them in the viewer with `useLocalData`. Passing `null` removes one cache item. `Storage.clear()` and resetting the instance clear both stores. This cache shares the instance size limit and is readable by the widget. Keep credentials out of both stores.
 
 #### 2. `Config`
 
@@ -317,13 +378,13 @@ Writes commit atomically when the task completes. Unrelated keys modified concur
 Config.get<T extends Options>(key: string): Promise<ExcludeUndefined<T['value']> | null>
 Config.get<T extends Options>(key: string, defaultValue: T['value']): Promise<ExcludeUndefined<T['value']>>
 Config.set<T extends Options>(key: string, value: T['value']): Promise<boolean>
-Config.getStruct<T extends Options>(key: string): Promise<T>
+Config.getStruct<T extends Options>(key: string): Promise<ConfigField<T>>
 Config.updateStruct<T extends Options>(key: string, patch: Partial<...>): Promise<boolean>
 Config.setError(key: string, error: string): Promise<void>
 ```
 
-- `Config.get(key, fallback)` resolves `field.value ?? field.defaultValue ?? fallback`. Passing an undeclared `key` throws `INVALID_OPTION`. Because `T` extends `Options` (`InputOption | SwitchOption | SelectOption`), pass the option interface rather than a primitive type parameter — e.g. `await Config.get<InputOption>('repo', 'vercel/next.js')`, `await Config.get<SwitchOption>('includePrerelease', false)`, or `await Config.get<SelectOption>('range', ['7d'])`.
-- `Config.updateStruct` patches any of the TypeScript-valid mutable properties: `options`, `placeholder`, `description`, `disable`, `value`, `defaultValue`, `multiple`.
+- `Config.get(key, fallback)` resolves `field.value ?? field.defaultValue ?? fallback`. Passing an undeclared `key` throws `INVALID_OPTION`. Because `T` extends `Options` (`InputOption | SwitchOption | SelectOption | ButtonOption`), pass the option interface rather than a primitive type parameter — e.g. `await Config.get<InputOption>('repo', 'vercel/next.js')`, `await Config.get<SwitchOption>('includePrerelease', false)`, or `await Config.get<SelectOption>('range', ['7d'])`.
+- `Config.updateStruct` patches any of the TypeScript-valid mutable properties: `title`, `options`, `placeholder`, `description`, `disabled`, `disable`, `error`, `value`, `defaultValue` and `multiple`.
 - `Config.setError(key, message)` marks the field with an error state when `message` is non-empty and clears it when `""`.
 
 #### 3. `$fetch`, `$fetch.raw` & Global `fetch`
@@ -336,6 +397,9 @@ interface SimpleFetchOptions {
   headers?: Record<string, string>
   body?: string | Record<string, unknown> | ArrayBuffer | Uint8Array
   responseType?: 'json' | 'text'
+  timeout?: number
+  minIntervalMs?: number
+  cacheSearchDirectory?: boolean
 }
 
 interface SimpleFetchRawResponse<T> {
@@ -353,6 +417,11 @@ $fetch.raw<T = unknown>(url: string, options?: SimpleFetchOptions): Promise<Simp
 - Always pass a full `https://` URL whose origin is listed in `permissions.network`.
 - `$fetch` throws `Error('REQUEST_FAILED')` on non-2xx responses; use `$fetch.raw` to inspect status codes and headers without throwing.
 - **Allowed HTTP methods**: `GET`, `POST`, `HEAD` only (other methods reject with `REQUEST_DENIED`).
+- Use `minIntervalMs` (1–5000 milliseconds) for a source with a shared request budget. Requests opting in share a queue across instances of the same plugin and origin. The queue rejects waits over ten seconds. A positive `timeout` in milliseconds can shorten the normal 15-second HTTP timeout.
+- For localized search rows, put English text in `label`, `description` and `disabledReason` and Chinese text in `labelZh`, `descriptionZh` and `disabledReasonZh`. Keep the same `value` in every language. The selected row retains its text fields. The Chinese interface uses a static `zh.options[value]` first, then `labelZh`, then the default label. In the viewer, use `useWidgetLocale()` to show the corresponding selected name.
+- Set `cacheSearchDirectory: true` only in `onSearch` for a public directory that returns a non-empty JSON array. Use a fixed HTTPS GET with no query, body, credentials or custom headers. The worker may reuse one successful response up to 2 MiB for five minutes within the same field and settings session. Redirects and responses with caching directives are excluded. Opening another session or losing the worker requires a new request. Always revalidate the chosen ID during refresh. Keep quote requests uncached.
+- In `onSearch`, start independent GETs with `minIntervalMs` together and use `Promise.allSettled` to keep useful results if one source fails. The host can run up to three together. Each request still counts toward the job limit of 48 and uses its own permissions, pacing and timeout.
+- With `minIntervalMs`, a 418, 429 or 503 response with `Retry-After` pauses paced requests from all cards of this plugin to the same origin. A withheld request throws an error with `code: 'REQUEST_THROTTLED'` and `retryAfterMs`. Wait for that interval before retrying.
 - **Auto-parsing**: Plain object `body` is JSON-serialized with `content-type: application/json` (if unset). For form-encoded bodies in `$fetch`, pass `new URLSearchParams(...).toString()` with `'content-type': 'application/x-www-form-urlencoded'` (or use global `fetch`). Response is parsed as JSON when `responseType === 'json'` or when response `content-type` includes `json`; otherwise returned as `string`. For binary payloads or responses, use global `fetch(url, init)` (e.g. `await res.arrayBuffer()`).
 - **Redirects & security**: Follows up to `4` `GET` redirect hops; **every hop's origin must be declared in `permissions.network`**. Non-`GET` redirects and HTTPS-to-HTTP downgrades are rejected. `authorization` headers are stripped on redirect hops; `set-cookie` is stripped from responses.
 - **Forbidden request headers** (`REQUEST_DENIED`): `connection`, `host`, `cookie`, `proxy-authorization`, `content-length`, `transfer-encoding`, `upgrade`, `forwarded`, `x-forwarded-for`.
@@ -398,7 +467,8 @@ const getPage: () => Promise<Page>
   - `waitFor`: Optional CSS selector to wait for before collecting.
   - `end`: Optional CSS selector indicating the end of the list (allows stopping cleanly with `stop: 'end'` when fewer than `target` rows exist).
   - Every selector string must be trimmed non-empty, `<= 512` UTF-8 bytes, with no control characters.
-- **Diagnostics & error codes**: Log `stats.first`, `stats.added`, `stats.rows`, and `stats.stop`. Rejects with `INCOMPLETE` if the list stalls or fails to reach `target` (or `end` when specified) or exceeds `512 KB`, `PAGE_CHANGED` if navigated away from the requested URL, `ACCESS_REQUIRED` if sign-in is required, `NOT_PAIRED` / `BROWSER_OFFLINE` if the companion browser is unavailable, `TAB_RELEASED` if the tab was closed, or `TIMEOUT`.
+- **Capture failures** — Log `stats.first`, `stats.added`, `stats.rows` and `stats.stop` when available. `INCOMPLETE` covers a stalled, short or oversized capture. `PAGE_CHANGED` means the page navigated. Stop on `TAB_RELEASED` or `CANCELLED`. A timeout or incomplete capture cannot establish an empty list or a signed-out session.
+- **Browser access** — Kepo handles pairing, browser availability and widget browser grants (`NOT_PAIRED`, `BROWSER_OFFLINE`, `BROWSER_DENIED`). Leave these prompts to the host. `ACCESS_REQUIRED` indicates restricted extension access to the target site. Ask for website sign-in only when confirmed by the site's own authentication state. On sign-out, remove the account's private content.
 - **HTML parsing**: `provider.ts` has no `DOMParser`. Parse tags and attributes directly from the returned HTML string, preserving record boundaries and order.
 
 #### 5. `System`
@@ -587,23 +657,18 @@ Maximum `16` file rules. Each rule defines a logical handle that the user binds 
 
 ### Runtime Grant Handling (`capabilities()`)
 
-Declaring a permission in `widget.json` does **not** automatically grant sensitive capabilities (`processes`, `accessories`, `nowPlaying`, `calendar`, `reminders`, `location`, `commands`, `files`, `ai`, `browser`).
+Permissions in `widget.json` declare what the widget can request. Kepo checks the actual grant on each protected operation. Read required metrics directly, for example `await system.read(['calendar'])`. Use `capabilities()` to choose optional metrics. It reports only declared system metrics and never probes hardware or opens permission dialogs. A rejected check gives no grant decision.
 
-```ts
-// Always check capabilities() before reading grant-gated metrics
-const caps = await system.capabilities()
-if (!caps.calendar) {
-  // Show a concise prompt and button calling openSettings() on click
-  return
-}
-const snap = await system.read(['calendar'])
-if (snap.issues?.calendar) {
-  // Handle 'unsupported' | 'denied' | 'unavailable'
-}
-```
+| Result | Widget behavior |
+| --- | --- |
+| A valid value, including `0`, `[]` or `nowPlaying: null` | Replace the earlier value. Show a stopped player when the current track is null. |
+| `issues[metric] === 'unavailable'` or a temporary host interruption | Apply successful fields. Retain the affected field only for the same authorized input. Let Kepo handle recovery and any persistent interruption notice. |
+| `issues[metric] === 'unsupported'` | Mark that feature unsupported or omit it. Keep the remaining features usable. |
+| `caps[metric] === false` or `issues[metric] === 'denied'` | Stop using that capability and discard its private values, including late replies. Keep independent content available. Leave permission prompts to Kepo. |
+| `LOCAL_ACCESS` | Stop the affected operation and withhold its private data. Undeclared requests and invalid paths can also produce this code. Leave the permission diagnosis to Kepo. |
 
-- `capabilities()` returns `{ [metric]: boolean }` strictly for metrics declared in `permissions.system`, without querying hardware or triggering OS permission dialogs.
-- When a user grants or revokes a device or file permission in Settings, Kepo automatically triggers `onScheduled` (if defined) and refreshes the widget view.
+- In `viewer.tsx`, read only while visible and outside read-only preview. Discard cancelled or outdated results. Do not poll grants, check before every read, or automatically repeat a command or file write.
+- Kepo refreshes affected widgets on grant changes and triggers `onScheduled` when applicable. Keep manual and scheduled refresh paths intact.
 - Existing local grants are preserved across widget updates only if the updated `permissions` do not expand beyond the previous policy.
 
 ---
@@ -642,6 +707,7 @@ Kepo's scheduler supports exactly **3 built-in modes** and canonicalizes input i
   - `viewer.tsx` must never reference browser network APIs (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `WebTransport`, `navigator.sendBeacon`) or `$fetch` — doing so blocks installation.
   - `viewer.tsx` must not call `useAction()`, `useSystem().read()`, or `useFiles().readText()`/`list()` inside `setInterval`.
   - `viewer.tsx` and `style.css` must not use pulsing/breathing status animations (`animate-pulse`, `animate-ping`, or `@keyframes`/`animation` names containing `pulse`, `ping`, `breathe`, or `blink`).
+  - `configEvents` keys must exist in `configs` with callbacks supported by that field. A button needs `onClick`, search filters need `onSearch` and an initially empty select needs `onSearch` or `onLoad`.
   - String-literal keys passed to `useConfig` / `useConfigRaw` / `Config.*` must exist in `widget.json` `configs`; action names passed to `useAction()` must exist on `provider.ts` `actions`; `page.content()` / `page.capture()` require `permissions.browser: true` and non-empty `permissions.network`.
 
 ### Import Allowlists

@@ -1,6 +1,6 @@
 # Kepo Studio Widget Examples
 
-Two complete, copy-ready Kepo Studio widget projects following the 4-file folder layout (`widget.json`, `viewer.tsx`, `style.css`, and optional `provider.ts`). Each example compiles with zero unresolved identifiers, adapts across declared sizes with `useSizeType()`, and supports light and dark themes with `:root.dark`.
+Three complete, copy-ready Kepo Studio widget projects following the 4-file folder layout (`widget.json`, `viewer.tsx`, `style.css`, and optional `provider.ts`). Each example targets its declared sizes and supports light and dark themes with `:root.dark`.
 
 For the authoring workflow, see [SKILL.md](../SKILL.md). For full hook, provider API, permission, and schedule contracts, see [sdk-and-permissions.md](./sdk-and-permissions.md). If importing a single-file `studio.json` bundle instead of separate files, place `viewer.tsx`, `style.css`, and `provider.ts` contents in the `viewer`, `css`, and `provider` string fields alongside the `widget.json` metadata (`""` for `provider` on viewer-only widgets).
 
@@ -688,7 +688,7 @@ Demonstrates a remote-data widget with typed settings, minimal network permissio
 
 - **Typed settings**: `input` (`repo`), `switch` (`includePrerelease`), and `select` (`limit`, `string[]` value).
 - **Minimal permissions & native schedule**: Declares only `"https://api.github.com"` in `permissions.network` and uses a canonical `defaultSchedule` (`"*/30 * * * MON,TUE,WED,THU,FRI,SAT,SUN"`).
-- **Shared provider sync**: `provider.ts` calls one `sync()` helper from `events.onCreated`, `events.onScheduled`, and `actions.retry`, validates every API field (keeping missing downloads `null` rather than `0`), and preserves previously loaded releases for the same query if a later refresh fails.
+- **Shared provider sync** — Creation, scheduled refresh and a user retry share one `sync()`. A timeout keeps the same query's last valid result, including an empty list. The widget handles its public API's errors. It needs no browser connection or permission checks.
 - **Preview-safe viewer**: `viewer.tsx` uses `useWidgetPreview()` to render labeled local sample data in preview (`preview ? sampleState : saved`), guards every `run(...)` and `openSettings()` call with `if (!preview)`, handles loading, invalid-config, empty, error-with-retry, and ready states without a normal-state refresh button or unrequested timestamp, and reflows across `wide` (`356×174`) and `large` (`356×356`).
 
 ### `widget.json`
@@ -852,7 +852,11 @@ async function sync(): Promise<void> {
     }
 
     const releases = payload
-      .map(parseRelease)
+      .map((entry) => {
+        const item = parseRelease(entry)
+        if (!item && entry?.draft !== true) throw new Error('Invalid release')
+        return item
+      })
       .filter((item): item is ReleaseItem => item !== null)
       .filter((item) => includePrerelease || !item.prerelease)
       .slice(0, limit)
@@ -866,15 +870,14 @@ async function sync(): Promise<void> {
     }
     await Storage.set(STORAGE_KEY, next)
   } catch (err) {
-    console.error('[github-releases] sync failed', repo, err)
-    const canKeepPrior = Boolean(
-      prev && prev.queryKey === queryKey && prev.releases.length > 0
-    )
-    if (canKeepPrior && prev) {
+    const code = (err as { code?: string })?.code
+    if (code === 'CANCELLED') return
+    console.warn('[github-releases] refresh failed', { code })
+    if (prev?.queryKey === queryKey && (prev.status === 'ready' || prev.status === 'empty')) {
+      if (code === 'TIMEOUT' || code === 'BUSY') return
       await Storage.set(STORAGE_KEY, {
         ...prev,
-        status: 'ready',
-        error: 'Could not refresh releases. Showing the last loaded list.'
+        error: 'Could not refresh releases. Showing the previous result.'
       })
       return
     }
@@ -915,7 +918,8 @@ import {
   useOpenSettings,
   useSizeType,
   useStorage,
-  useWidgetPreview
+  useWidgetPreview,
+  useWidgetVisible
 } from '@kepoai/ui/hooks'
 
 const STORAGE_KEY = 'github_releases_v1'
@@ -1037,6 +1041,7 @@ function formatDownloads(count: number | null): string | null {
 
 export default function GitHubReleasesWidget() {
   const preview = useWidgetPreview()
+  const visible = useWidgetVisible()
   const size = useSizeType()
   const run = useAction()
   const openSettings = useOpenSettings()
@@ -1065,7 +1070,7 @@ export default function GitHubReleasesWidget() {
   }, [])
 
   useEffect(() => {
-    if (preview) return
+    if (preview || !visible) return
     if (saved.queryKey === currentKey) {
       if (requestedKeyRef.current !== '') {
         requestedKeyRef.current = ''
@@ -1095,7 +1100,7 @@ export default function GitHubReleasesWidget() {
           setRetrying(false)
         }
       })
-  }, [preview, saved.queryKey, currentKey, run])
+  }, [preview, visible, saved.queryKey, currentKey, run])
 
   const sampleReleases = SAMPLE_RELEASES.filter(
     (item) => includePrerelease || !item.prerelease
@@ -1222,6 +1227,20 @@ export default function GitHubReleasesWidget() {
         </div>
       )}
 
+      {(state.status === 'ready' || state.status === 'empty') && state.error && (
+        <div className="gh-stale-bar" role="status">
+          <span className="gh-stale-text">{state.error}</span>
+          <button
+            type="button"
+            className="gh-stale-retry"
+            disabled={retrying}
+            onClick={handleRetry}
+          >
+            {retrying ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
+      )}
+
       {state.status === 'empty' && (
         <div className="gh-state-box">
           <p className="gh-state-title">No matching releases</p>
@@ -1239,20 +1258,6 @@ export default function GitHubReleasesWidget() {
 
         return (
           <div className="gh-content">
-            {state.error && (
-              <div className="gh-stale-bar" role="status">
-                <span className="gh-stale-text">{state.error}</span>
-                <button
-                  type="button"
-                  className="gh-stale-retry"
-                  disabled={retrying}
-                  onClick={handleRetry}
-                >
-                  {retrying ? 'Retrying…' : 'Retry'}
-                </button>
-              </div>
-            )}
-
             <section className={isLarge ? 'gh-hero gh-hero--large' : 'gh-hero'}>
               <div className="gh-hero-top">
                 <div className="gh-hero-tags">
@@ -1688,4 +1693,118 @@ export default function GitHubReleasesWidget() {
   border-radius: 6px;
   background: var(--gh-surface);
 }
+```
+
+---
+
+## Example 3: Searchable settings
+
+Search the runtime's time zone directory, save an explicit choice and show its local date. The caption switch controls a second field. No account, network or schedule is needed. In the installed settings try “Tokyo”, toggle the caption, apply blank text and then restore the default. Blurring alone must leave the saved caption intact.
+
+### `widget.json`
+
+```json
+{
+  "name": "Local Date",
+  "description": "See the date in a chosen time zone.",
+  "sizes": ["small"],
+  "permissions": {},
+  "configs": [
+    { "key": "zone", "type": "select", "title": "Time zone", "options": [], "defaultValue": [] },
+    { "key": "show", "type": "switch", "title": "Show caption", "defaultValue": true },
+    { "key": "caption", "type": "input", "title": "Caption", "defaultValue": "Today" },
+    { "key": "reset", "type": "button", "title": "Restore caption" }
+  ]
+}
+```
+
+### `provider.ts`
+
+```ts
+import { Config } from '@kepoai/provider/api'
+import type { InputOption, SelectOption, SwitchOption, SearchResult } from '@kepoai/provider/api'
+
+const zone = {
+  onSearch({ currentTarget, context }): SearchResult {
+    const term = currentTarget.search.toLowerCase()
+    const results = Intl.supportedValuesOf('timeZone').filter(id => id.toLowerCase().includes(term))
+    const start = Number(context.cursor ?? 0)
+    const options = results.slice(start, start + 12).map(id => ({ label: id, value: id }))
+    const next = start + options.length
+    return { success: true, data: { options, nextCursor: next < results.length ? String(next) : undefined } }
+  }
+} satisfies NonNullable<SelectOption['event']>
+
+const show = {
+  async onLoad() {
+    const enabled = await Config.get<SwitchOption>('show', true)
+    await Config.updateStruct<InputOption>('caption', { disabled: !enabled })
+  },
+  async onChange({ currentTarget }) {
+    await Config.updateStruct<InputOption>('caption', { disabled: !currentTarget.value })
+  }
+} satisfies NonNullable<SwitchOption['event']>
+
+const caption = {
+  async onFocus() {
+    await Config.setError('caption', '')
+  },
+  async onBlur({ draftValue }) {
+    await Config.setError('caption', draftValue?.trim() ? '' : 'Enter a caption.')
+  },
+  async onChange({ currentTarget }) {
+    if (!currentTarget.value.trim()) {
+      return { success: false, code: 'EMPTY_CAPTION', error: 'Enter a caption.', errorZh: '请填写标题。' }
+    }
+    await Config.setError('caption', '')
+  }
+} satisfies NonNullable<InputOption['event']>
+
+export default {
+  configEvents: {
+    zone, show, caption,
+    reset: {
+      async onClick() {
+        await Config.set<InputOption>('caption', 'Today')
+        await Config.setError('caption', '')
+      }
+    }
+  }
+}
+```
+
+### `viewer.tsx`
+
+```tsx
+import { useEffect, useState } from 'react'
+import { useConfig, useWidgetVisible } from '@kepoai/ui/hooks'
+
+export default function LocalDate() {
+  const visible = useWidgetVisible()
+  const [now, setNow] = useState(() => new Date())
+  const [timeZone] = useConfig<string[]>('zone', [])
+  const show = useConfig('show', true)
+  const caption = useConfig('caption', 'Today')
+  useEffect(() => {
+    if (!visible) return
+    setNow(new Date())
+    const timer = setInterval(() => setNow(new Date()), 60000)
+    return () => clearInterval(timer)
+  }, [visible])
+  if (!timeZone) return <main>Choose a time zone in Settings.</main>
+  return <main>
+    {show && <small>{caption}</small>}
+    <strong>{now.toLocaleDateString(undefined, { timeZone, month: 'short', day: 'numeric' })}</strong>
+    <small>{timeZone}</small>
+  </main>
+}
+```
+
+### `style.css`
+
+```css
+main { height: 100%; box-sizing: border-box; display: grid; align-content: center; gap: 8px; padding: 14px; color: #152c36; background: #f3faf9; font: 14px system-ui; }
+:root.dark main { color: #effffc; background: #163035; }
+small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+strong { font-size: 26px; }
 ```
